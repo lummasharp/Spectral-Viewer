@@ -14,7 +14,7 @@ arch=('x86_64' 'aarch64')
 url='https://github.com/lummasharp/Spectral-Viewer'
 license=('MIT')
 depends=('gcc-libs' 'glibc' 'libxkbcommon' 'hicolor-icon-theme' 'libglvnd')
-makedepends=('git' 'cargo' 'cmake' 'nasm')
+makedepends=('git' 'cargo' 'cmake' 'yasm')
 optdepends=(
   'wayland: native Wayland window'
   'libx11: X11 window'

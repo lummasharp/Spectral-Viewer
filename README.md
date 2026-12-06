@@ -48,8 +48,8 @@ The Open dialog uses `kdialog` on KDE Plasma (CachyOS's default) or `zenity` els
 
 ### Other distributions
 
-Install Rust, CMake, and NASM (for example `sudo apt install cargo cmake nasm libxkbcommon-dev
-libwayland-dev` on Debian/Ubuntu, or `sudo dnf install cargo cmake nasm libxkbcommon-devel
+Install Rust, CMake, and Yasm (for example `sudo apt install cargo cmake yasm libxkbcommon-dev
+libwayland-dev` on Debian/Ubuntu, or `sudo dnf install cargo cmake yasm libxkbcommon-devel
 wayland-devel` on Fedora), then:
 
 ```sh
@@ -129,4 +129,4 @@ Verify the install, context-menu task, and uninstall behavior:
 cargo test
 ```
 
-Building AVIF support from source requires CMake and NASM 2.x (plus Perl on Windows). Network loading and editing are intentionally outside the default build.
+Building AVIF support from source requires CMake and an assembler: Yasm, or NASM 2.x (the bundled libaom rejects NASM 3, which CachyOS and Arch ship). Windows also needs Perl. Network loading and editing are intentionally outside the default build.
