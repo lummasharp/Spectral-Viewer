@@ -49,6 +49,15 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
+      - name: Install Inno Setup
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        run: choco install innosetup --no-progress -y
+
+      - name: Build Windows installer
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: .\scripts\build-installer.ps1
+
       - name: Package Linux tarball
         if: runner.os == 'Linux'
         run: |
@@ -65,3 +74,9 @@ jobs:
         with:
           name: linux-${{ runner.arch }}
           path: ${{ env.TARBALL }}
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: windows-installer
+          path: dist/SpectralViewer-Setup-*.exe

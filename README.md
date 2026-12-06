@@ -1,4 +1,4 @@
-# Spectral Viewer v0.4.0
+# Spectral Viewer v0.5.0
 
 A small, native desktop image viewer written in Rust. It focuses on opening local images quickly and browsing a folder without editing tools.
 
@@ -93,7 +93,7 @@ Install [Inno Setup 6](https://jrsoftware.org/isinfo.php), then run:
 .\scripts\build-installer.ps1
 ```
 
-The installer is written to `dist\SpectralViewer-Setup-0.4.0.exe`. It installs per user without requiring administrator access. Spectral Viewer is registered as an available **Open with** and Default Apps candidate for supported image types without changing the user's defaults. During installation, users can optionally add a separate **Open with Spectral Viewer** context-menu command. The final installer page includes a checkbox to launch Spectral Viewer.
+The installer is written to `dist\SpectralViewer-Setup-0.5.0.exe`. It installs per user without requiring administrator access. Spectral Viewer is registered as an available **Open with** and Default Apps candidate for supported image types without changing the user's defaults. During installation, users can optionally add a separate **Open with Spectral Viewer** context-menu command. The final installer page includes a checkbox to launch Spectral Viewer.
 
 The Windows application and installer icon is sourced from `assets\icon.ico`.
 
