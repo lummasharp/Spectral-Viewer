@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod platform;
 mod viewer;
 
 use std::path::PathBuf;
@@ -32,9 +33,14 @@ fn main() -> eframe::Result {
 }
 
 fn app_icon() -> Option<egui::IconData> {
-    let image = image::load_from_memory(include_bytes!("../assets/icon.ico"))
-        .ok()?
-        .to_rgba8();
+    // Windows takes its taskbar icon from the embedded resource; X11 and macOS use this one.
+    // (Wayland compositors look the icon up from the .desktop file via the app id.)
+    #[cfg(windows)]
+    let bytes = include_bytes!("../assets/icon.ico").as_slice();
+    #[cfg(not(windows))]
+    let bytes = include_bytes!("../packaging/linux/icons/hicolor/256x256/apps/spectral-viewer.png")
+        .as_slice();
+    let image = image::load_from_memory(bytes).ok()?.to_rgba8();
     let (width, height) = image.dimensions();
     Some(egui::IconData {
         rgba: image.into_raw(),

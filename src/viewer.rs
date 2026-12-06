@@ -24,6 +24,8 @@ use image::{
     codecs::{gif::GifDecoder, webp::WebPDecoder},
 };
 use serde::{Deserialize, Serialize};
+
+use crate::platform;
 use sha2::{Digest, Sha256};
 
 const APP_NAME: &str = "Spectral Viewer";
@@ -66,6 +68,8 @@ struct Preferences {
 #[derive(Deserialize)]
 struct GithubRelease {
     tag_name: String,
+    #[serde(default)]
+    html_url: String,
     assets: Vec<GithubAsset>,
 }
 
@@ -80,6 +84,13 @@ struct GithubAsset {
 struct AvailableUpdate {
     tag: String,
     version: String,
+    page_url: String,
+    /// Present only where the app can install its own updates (Windows).
+    installer: Option<UpdateInstaller>,
+}
+
+#[derive(Clone)]
+struct UpdateInstaller {
     download_url: String,
     sha256: String,
 }
@@ -222,6 +233,8 @@ pub struct ViewerApp {
     update_install_results: Receiver<Result<(), String>>,
     update_install_sender: Sender<Result<(), String>>,
     update_install_state: UpdateInstallState,
+    pending_delete: Option<PathBuf>,
+    delete_error: Option<String>,
 }
 
 impl ViewerApp {
@@ -268,6 +281,8 @@ impl ViewerApp {
             update_install_results,
             update_install_sender,
             update_install_state: UpdateInstallState::Idle,
+            pending_delete: None,
+            delete_error: None,
         };
 
         if let Some(path) = initial_path {
@@ -387,47 +402,24 @@ impl ViewerApp {
     }
 
     fn show_in_folder(&self) {
-        let Some(path) = &self.current_path else {
-            return;
-        };
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            // explorer wants the quotes after the comma, so build the argument by hand.
-            let _ = Command::new("explorer")
-                .raw_arg(format!("/select,\"{}\"", path.display()))
-                .spawn();
-        }
-        #[cfg(not(windows))]
-        if let Some(parent) = path.parent() {
-            let _ = Command::new("xdg-open").arg(parent).spawn();
+        if let Some(path) = &self.current_path {
+            platform::show_in_file_manager(path);
         }
     }
 
-    fn delete_current(&mut self, ctx: &egui::Context) {
-        let Some(path) = self.current_path.clone() else {
-            return;
-        };
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let confirmed = rfd::MessageDialog::new()
-            .set_title("Delete image")
-            .set_description(format!("Move \"{name}\" to the Recycle Bin?"))
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .set_level(rfd::MessageLevel::Warning)
-            .show()
-            == rfd::MessageDialogResult::Yes;
-        if !confirmed {
-            return;
+    fn delete_current(&mut self) {
+        if self.current_path.is_some() {
+            self.pending_delete = self.current_path.clone();
         }
+    }
+
+    fn confirm_delete(&mut self, ctx: &egui::Context, path: PathBuf) {
         if let Err(error) = trash::delete(&path) {
-            rfd::MessageDialog::new()
-                .set_title("Delete image")
-                .set_description(format!("Could not delete \"{name}\": {error}"))
-                .set_level(rfd::MessageLevel::Error)
-                .show();
+            self.delete_error = Some(format!(
+                "Could not move \"{}\" to the {}: {error}",
+                display_name(&path),
+                platform::TRASH_NAME
+            ));
             return;
         }
 
@@ -441,6 +433,54 @@ impl ViewerApp {
         match next {
             Some(next) => self.open_path(ctx, next),
             None => self.clear_image(ctx),
+        }
+    }
+
+    /// In-app confirmation instead of a native message box: on Linux those need zenity or
+    /// kdialog, and this way the prompt looks the same everywhere.
+    fn delete_prompt(&mut self, ctx: &egui::Context) {
+        if let Some(path) = self.pending_delete.clone() {
+            let mut confirmed = ctx.input(|input| input.key_pressed(Key::Enter));
+            let mut cancelled = ctx.input(|input| input.key_pressed(Key::Escape));
+            egui::Window::new("Delete image")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label(format!(
+                        "Move \"{}\" to the {}?",
+                        display_name(&path),
+                        platform::TRASH_NAME
+                    ));
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        confirmed |= ui
+                            .button(format!("Move to {}", platform::TRASH_NAME))
+                            .clicked();
+                        cancelled |= ui.button("Cancel").clicked();
+                    });
+                });
+            if confirmed {
+                self.pending_delete = None;
+                self.confirm_delete(ctx, path);
+            } else if cancelled {
+                self.pending_delete = None;
+            }
+        } else if let Some(error) = self.delete_error.clone() {
+            let mut dismissed =
+                ctx.input(|input| input.key_pressed(Key::Enter) || input.key_pressed(Key::Escape));
+            egui::Window::new("Delete image")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.colored_label(Color32::from_rgb(205, 125, 125), error);
+                    ui.add_space(8.0);
+                    dismissed |= ui.button("OK").clicked();
+                });
+            if dismissed {
+                self.delete_error = None;
+            }
         }
     }
 
@@ -589,6 +629,10 @@ impl ViewerApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        // The delete prompt owns the keyboard (Enter / Escape) while it is open.
+        if self.pending_delete.is_some() || self.delete_error.is_some() {
+            return;
+        }
         if ctx.input(|input| input.key_pressed(Key::O) && input.modifiers.command) {
             self.open_dialog(ctx);
         }
@@ -626,7 +670,7 @@ impl ViewerApp {
             self.show_in_folder();
         }
         if ctx.input(|input| input.key_pressed(Key::Delete)) {
-            self.delete_current(ctx);
+            self.delete_current();
         }
         if ctx.input(|input| input.key_pressed(Key::Home)) && !self.folder_images.is_empty() {
             self.open_path(ctx, self.folder_images[0].clone());
@@ -885,8 +929,13 @@ impl ViewerApp {
                 match &self.update_install_state {
                     UpdateInstallState::Idle => {
                         ui.horizontal(|ui| {
-                            if ui.button("Download now").clicked() {
-                                self.install_update(ctx, update.clone());
+                            if update.installer.is_some() {
+                                if ui.button("Download now").clicked() {
+                                    self.install_update(ctx, update.clone());
+                                }
+                            } else if ui.button("View release").clicked() {
+                                ctx.open_url(egui::OpenUrl::new_tab(&update.page_url));
+                                self.available_update = None;
                             }
                             if ui.button("Remind later").clicked() {
                                 self.available_update = None;
@@ -928,6 +977,7 @@ impl eframe::App for ViewerApp {
             self.overlay_controls(&ctx, ui, canvas);
         }
         self.update_prompt(&ctx);
+        self.delete_prompt(&ctx);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -944,6 +994,9 @@ fn start_update_check(
     ignored_update: Option<String>,
 ) -> Receiver<Option<AvailableUpdate>> {
     let (sender, receiver) = mpsc::channel();
+    if !platform::update_check_enabled() {
+        return receiver;
+    }
     thread::Builder::new()
         .name("spectral-update-check".to_owned())
         .spawn(move || {
@@ -973,12 +1026,13 @@ fn fetch_available_update(ignored_update: Option<&str>) -> Result<Option<Availab
         .map_err(|error| error.to_string())?
         .json::<GithubRelease>()
         .map_err(|error| error.to_string())?;
-    available_update_from_release(release, ignored_update)
+    available_update_from_release(release, ignored_update, platform::SELF_UPDATE_SUPPORTED)
 }
 
 fn available_update_from_release(
     release: GithubRelease,
     ignored_update: Option<&str>,
+    want_installer: bool,
 ) -> Result<Option<AvailableUpdate>, String> {
     if ignored_update == Some(release.tag_name.as_str()) {
         return Ok(None);
@@ -991,26 +1045,46 @@ fn available_update_from_release(
         return Ok(None);
     }
 
-    let asset = release
-        .assets
-        .iter()
-        .find(|asset| asset.name.to_ascii_lowercase().ends_with(".exe"))
-        .ok_or("the release does not contain a Windows installer")?;
-    let sha256 = asset
-        .digest
-        .as_deref()
-        .and_then(|digest| digest.strip_prefix("sha256:"))
-        .ok_or("the Windows installer does not have a SHA-256 digest")?
-        .to_owned();
+    let installer = if want_installer {
+        let asset = release
+            .assets
+            .iter()
+            .find(|asset| asset.name.to_ascii_lowercase().ends_with(".exe"))
+            .ok_or("the release does not contain a Windows installer")?;
+        let sha256 = asset
+            .digest
+            .as_deref()
+            .and_then(|digest| digest.strip_prefix("sha256:"))
+            .ok_or("the Windows installer does not have a SHA-256 digest")?
+            .to_owned();
+        Some(UpdateInstaller {
+            download_url: asset.browser_download_url.clone(),
+            sha256,
+        })
+    } else {
+        None
+    };
+    let page_url = if release.html_url.is_empty() {
+        format!(
+            "https://github.com/lummasharp/Spectral-Viewer/releases/tag/{}",
+            release.tag_name
+        )
+    } else {
+        release.html_url
+    };
     Ok(Some(AvailableUpdate {
         tag: release.tag_name,
         version: latest.to_string(),
-        download_url: asset.browser_download_url.clone(),
-        sha256,
+        page_url,
+        installer,
     }))
 }
 
 fn download_and_launch_update(update: &AvailableUpdate) -> Result<(), String> {
+    let installer = update
+        .installer
+        .as_ref()
+        .ok_or("This platform installs updates through its package manager.")?;
     let installer_path =
         std::env::temp_dir().join(format!("SpectralViewer-Setup-{}.exe", update.version));
     let client = reqwest::blocking::Client::builder()
@@ -1018,7 +1092,7 @@ fn download_and_launch_update(update: &AvailableUpdate) -> Result<(), String> {
         .build()
         .map_err(|error| error.to_string())?;
     let bytes = client
-        .get(&update.download_url)
+        .get(&installer.download_url)
         .header(
             reqwest::header::USER_AGENT,
             format!("{APP_NAME}/{CURRENT_VERSION}"),
@@ -1030,7 +1104,7 @@ fn download_and_launch_update(update: &AvailableUpdate) -> Result<(), String> {
         .map_err(|error| format!("Could not read update: {error}"))?;
 
     let actual = format!("{:x}", Sha256::digest(&bytes));
-    if !actual.eq_ignore_ascii_case(&update.sha256) {
+    if !actual.eq_ignore_ascii_case(&installer.sha256) {
         return Err("The downloaded update failed its security check.".to_owned());
     }
 
@@ -1410,6 +1484,12 @@ fn color_mode_name(color: ColorType) -> &'static str {
     }
 }
 
+fn display_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
 fn format_file_size(bytes: u64) -> String {
     const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB"];
     let mut value = bytes as f64;
@@ -1702,6 +1782,8 @@ mod tests {
             update_install_results: std::sync::mpsc::channel().1,
             update_install_sender: std::sync::mpsc::channel().0,
             update_install_state: UpdateInstallState::Idle,
+            pending_delete: None,
+            delete_error: None,
         };
 
         app.rotate_clockwise();
@@ -1820,6 +1902,7 @@ mod tests {
     fn update_check_uses_newer_installer_release() {
         let release = GithubRelease {
             tag_name: "v999.0.0".to_owned(),
+            html_url: String::new(),
             assets: vec![GithubAsset {
                 name: "SpectralViewer-Setup-999.0.0.exe".to_owned(),
                 browser_download_url: "https://example.com/installer.exe".to_owned(),
@@ -1827,18 +1910,38 @@ mod tests {
             }],
         };
 
-        let update = available_update_from_release(release, None)
+        let update = available_update_from_release(release, None, true)
             .unwrap()
             .unwrap();
         assert_eq!(update.tag, "v999.0.0");
-        assert_eq!(update.download_url, "https://example.com/installer.exe");
-        assert_eq!(update.sha256, "a".repeat(64));
+        let installer = update.installer.unwrap();
+        assert_eq!(installer.download_url, "https://example.com/installer.exe");
+        assert_eq!(installer.sha256, "a".repeat(64));
+    }
+
+    #[test]
+    fn update_check_without_installer_links_to_the_release_page() {
+        let release = GithubRelease {
+            tag_name: "v999.0.0".to_owned(),
+            html_url: String::new(),
+            assets: Vec::new(),
+        };
+
+        let update = available_update_from_release(release, None, false)
+            .unwrap()
+            .unwrap();
+        assert!(update.installer.is_none());
+        assert_eq!(
+            update.page_url,
+            "https://github.com/lummasharp/Spectral-Viewer/releases/tag/v999.0.0"
+        );
     }
 
     #[test]
     fn ignored_release_stays_ignored_until_the_tag_changes() {
         let release = || GithubRelease {
             tag_name: "v999.0.0".to_owned(),
+            html_url: String::new(),
             assets: vec![GithubAsset {
                 name: "SpectralViewer-Setup-999.0.0.exe".to_owned(),
                 browser_download_url: "https://example.com/installer.exe".to_owned(),
@@ -1847,12 +1950,12 @@ mod tests {
         };
 
         assert!(
-            available_update_from_release(release(), Some("v999.0.0"))
+            available_update_from_release(release(), Some("v999.0.0"), true)
                 .unwrap()
                 .is_none()
         );
         assert!(
-            available_update_from_release(release(), Some("v998.0.0"))
+            available_update_from_release(release(), Some("v998.0.0"), true)
                 .unwrap()
                 .is_some()
         );

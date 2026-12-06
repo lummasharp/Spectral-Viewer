@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            os: ubuntu-24.04
+          - name: Linux aarch64
+            os: ubuntu-24.04-arm
+          - name: Windows
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake nasm pkg-config \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev
+
+      - name: Install NASM
+        if: runner.os == 'Windows'
+        run: choco install nasm --no-progress -y && echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package Linux tarball
+        if: runner.os == 'Linux'
+        run: |
+          arch="$(uname -m)"
+          dir="spectral-viewer-${GITHUB_REF_NAME//\//-}-linux-${arch}"
+          mkdir -p "dist/$dir/target/release"
+          cp target/release/spectral-viewer "dist/$dir/target/release/"
+          cp -r Makefile LICENSE README.md packaging "dist/$dir/"
+          tar -C dist -czf "dist/$dir.tar.gz" "$dir"
+          echo "TARBALL=dist/$dir.tar.gz" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: linux-${{ runner.arch }}
+          path: ${{ env.TARBALL }}

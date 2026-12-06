@@ -1,0 +1,61 @@
+# Maintainer: lummasharp
+#
+# Builds Spectral Viewer from the latest commit on GitHub. On CachyOS, makepkg picks up the
+# repository's RUSTFLAGS (e.g. -C target-cpu=x86-64-v3) from /etc/makepkg.conf.
+#
+#   cd packaging/arch && makepkg -si
+
+pkgname=spectral-viewer-git
+_pkgname=spectral-viewer
+pkgver=0.4.0
+pkgrel=1
+pkgdesc='A fast, minimal desktop image viewer'
+arch=('x86_64' 'aarch64')
+url='https://github.com/lummasharp/Spectral-Viewer'
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'libxkbcommon' 'hicolor-icon-theme' 'libglvnd')
+makedepends=('git' 'cargo' 'cmake' 'nasm')
+optdepends=(
+  'wayland: native Wayland window'
+  'libx11: X11 window'
+  'kdialog: Open dialog on KDE Plasma'
+  'zenity: Open dialog on GNOME and other desktops'
+  'xdg-utils: fallback for Show in file manager'
+)
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+options=('!lto')
+source=("$_pkgname::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$_pkgname"
+  printf '%s.r%s.g%s' \
+    "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" \
+    "$(git rev-list --count HEAD)" \
+    "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --frozen --release
+}
+
+package() {
+  cd "$_pkgname"
+  make install DESTDIR="$pkgdir" PREFIX=/usr
+}

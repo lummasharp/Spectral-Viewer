@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.lummasharp.SpectralViewer</id>
+  <name>Spectral Viewer</name>
+  <summary>A fast, minimal image viewer</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <launchable type="desktop-id">spectral-viewer.desktop</launchable>
+  <provides>
+    <binary>spectral-viewer</binary>
+  </provides>
+  <description>
+    <p>
+      Spectral Viewer opens local images quickly and lets you browse the rest of the folder,
+      without any editing tools getting in the way.
+    </p>
+    <ul>
+      <li>Smooth cursor-centred zoom, click-drag panning, fit-to-window and 100% views</li>
+      <li>Rotate and flip without touching the file</li>
+      <li>Animated GIF and WebP playback</li>
+      <li>AVIF, BMP, DDS, OpenEXR, GIF, HDR, ICO, JPEG, PNG/PNM, QOI, SVG, TGA, TIFF and WebP</li>
+    </ul>
+  </description>
+  <url type="homepage">https://lummasharp.github.io/Spectral-Viewer/</url>
+  <url type="bugtracker">https://github.com/lummasharp/Spectral-Viewer/issues</url>
+  <url type="vcs-browser">https://github.com/lummasharp/Spectral-Viewer</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/lummasharp/Spectral-Viewer/main/docs/assets/ui.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.4.0" date="2026-11-01"/>
+  </releases>
+</component>
